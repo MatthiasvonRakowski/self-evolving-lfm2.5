@@ -120,13 +120,130 @@ rwkv7 0.242 / 0.229 / 0.191.
 2. Done 2026-11-16: re-score written and run locally on a copy of the cell files (pulled with tar over
    ssh; rsync is not installed on the box). Rerun on the box or after any cell changes with
    `.venv/bin/python rescore_mmlu_pro.py --base-dir runs --seeds 42 43 44 45 46`.
-3. Bilevel: not run in the campaign. Plan: back up `runs/driver_state.json`, read the GSM8K settings
-   back from its `args`, time one cell (`--seeds 42 --models lfm2.5-16k --methods bilevel
-   --train-benchmarks gsm8k --base-dir runs`, same `--rounds` and `--validation_rounds`), then choose
-   the grid. Needs the optimiser model on the GPU, so not alongside other runs. The driver's final
-   aggregation covers only the seeds it was given; rerun the aggregate command with all five after.
+3. Bilevel, running. Timing cell launched 2026-11-16 evening (`--seeds 42 --models lfm2.5-16k
+   --methods bilevel --train-benchmarks gsm8k --base-dir runs`, with the GSM8K run's `--rounds`,
+   `--validation_rounds` and optimiser read back from the backup
+   `runs/driver_state_gsm8k_aflow_mipro.json`; the driver overwrites `runs/driver_state.json`'s args
+   and the seed stage entries, so the GSM8K campaign's values live in the backup from now on): 20
+   rounds in 4 h 17 min alone, about 13 min per round, best round 2, evaluated by the driver.
+   Full grid launched 2026-11-16 22:14 box time in tmux window `bilevel`; seed 42 lfm2.5 is skipped
+   by `--resume`:
+
+   ```
+   .venv/bin/python run_experiment.py --seeds 42 43 44 45 46 --models $MODELS --methods bilevel --train-benchmarks gsm8k --base-dir runs --per-model --parallel 5 --rounds 20 --validation_rounds 3 --optimiser-model qwen3-coder-30b-32k --skip-internal-test --eval-concurrency 12 2>&1 | tee -a runs/bilevel_driver.log
+   ```
+
+   (`$MODELS` = the seven executors from the backup driver state.) The queue is model-major: all
+   seeds of lfm2.5, then granite4_1b_h, granite4_1b, qwen3, falcon_h1, falcon3, rwkv7. Rounds appear
+   as `runs/seedN/train/gsm8k/<model>/bilevel/round_K`. Rounds are a maximum: without
+   `--fixed-rounds` (not given, as in the GSM8K campaign) AFlow stops a cell once the mean of its top-3
+   validation scores has not changed for five consecutive rounds, so finished cells have 12 to 19
+   scored rounds (the seed workflow is round 0, so at most 21 folders; a folder without a score is a
+   round whose generated workflow failed). Progress and per-round times come from
+   `<cell>/results.json` (one timestamped entry per validation repetition), not from folder counts or
+   the log (see the incident in section 2).
+
+   Reading on 2026-11-18 18:03 box time, 44 h in: 7 of 35 cells done, 5 training. granite cells take
+   0.2 to 0.9 h per round under sharing and 6 to 13 h per cell. The lfm2.5 cells are starved: 2 to
+   11 h per round on seeds 44 to 46 against 0.1 to 0.3 h in the solo timing cell, because lfm2.5 is
+   served one request at a time and each request waits behind up to 16 concurrent granite requests
+   plus the optimiser's on a 94 %-busy GPU. They are working, not stuck (results.json entries keep
+   arriving, CPU time grows), and hold three of the five slots. They cannot be paused and resumed:
+   main.py continues an interrupted cell from its last complete round for AFlow only (main.py around
+   line 264); a bilevel cell is parked and restarted from round 0, so stopping them, or a box restart,
+   discards 10 to 14 rounds each. Left running.
+
+   Reading on 2026-11-21 09:53 box time, 108 h in: 15 of 35 cells done (lfm2.5, granite4_1b_h and
+   granite4_1b on all five seeds), the five qwen3 cells running, falcon_h1, falcon3 and rwkv7 queued.
+   Cell durations under sharing: lfm2.5 44 to 79 h (seed 44: 283875 s), granite4_1b 7 to 33 h,
+   granite4_1b_h 6 to 13 h. qwen3 is slow too, about 3.5 h per round from the folder counts against
+   the start times, so 60 h or more per cell. Revised driver exit: 2026-11-24 to 25 if the last three
+   models behave like granite, the end of that week if they behave like qwen3.
+
+   Reading on 2026-11-22 09:14, 16 cells done (seed 45 qwen3 in 50.8 h; the other four qwen3 cells
+   advance 3 to 5 rounds a day). Interim GSM8K aggregate (aggregate_results.py runs safely next to
+   the driver), baseline / aflow / mipro / bilevel: granite4_1b 0.761 / 0.793 / 0.490 (MIPRO
+   collapse) / 0.765; granite4_1b_h 0.715 / 0.734 / 0.678 / 0.741; lfm2.5 0.783 / 0.809 / 0.754 /
+   0.807; qwen3 (one seed) 0.860 / 0.865 / 0.877 / 0.837. Bilevel ties AFlow within seed noise,
+   never collapses like MIPRO, and costs several times AFlow's wall clock. Revised exit for the full
+   grid: 2026-11-26 to 30.
+
+   Reading on 2026-11-23 21:17: 19 cells done. qwen3 cells took 50.8, 63.6, 91.0 and 93.3 h (seed
+   44 still running); falcon_h1 seed 42 took 13.3 h and the other four are at 5 to 17 folders. The
+   five falcon3 and five rwkv7 cells are the only ones left to start.
+
+   Reading on 2026-11-27 12:14: 30 of 35 cells done, the five rwkv7 cells running (7 to 10 folders).
+   Full grid kept. Cell durations: qwen3 51 to 101 h, falcon_h1 13 to 47 h, falcon3 7 to 26 h.
+   Expected driver exit 2026-11-29 to 30. The transfer pass is not started alongside the training:
+   with OLLAMA_MAX_LOADED_MODELS=4 the extra executors would evict each other and the optimiser, and
+   evaluation under load produced the invalid IFEval baseline cells in section 2.
+
+   Reading on 2026-12-02 10:33: 34 of 35 cells done, seed 44 rwkv7 on its last round. rwkv7 cells
+   took 75, 135, 168 and 171 h (seeds 42 and 43 ran all 20 rounds, 45 and 46 stopped at 11). The
+   evaluation table shows two invalid cells on seeds 42 and 44 (new) and 13 to 15 extra evaluated
+   cells on seeds 42 to 44, i.e. evaluations ran next to the training around 2026-11-27 (eight
+   evaluate.py processes were seen then). Identified from eval_summary.json: the bilevel transfer
+   pass had been launched for seeds 42 to 44 (tmux windows bitransfer42..44) while training ran.
+   Consequences: (a) four invalid cells from load, seed 42 IFEval granite4_1b (12 errors), seed 42
+   MMLU-Pro falcon_h1 (30), seed 44 MMLU-Pro falcon3 (30), seed 44 MMLU-Pro qwen3 (30); (b) stale
+   cells: when best_round.json does not exist yet, evaluate.py falls back to the best scored round so
+   far, so cells evaluated before their training ended may hold an earlier round. Checked by
+   comparing each cell's recorded artifact_source with the final best_round.json: stale are seed 42
+   rwkv7 (IFEval used round 9, MMLU-Pro round 5, final 19) and seed 44 rwkv7 (round 4, training
+   unfinished); seed 43 rwkv7 used round 6, which stayed the final choice. All other early cells
+   match their final round and are kept. Seeds 45 and 46 have no transfer cells yet. Rerun list:
+   the two stale pairs and the four invalid cells (targeted evaluate.py without --resume), then the
+   full pass for seeds 45 and 46. Also noted: bilevel's selected round is round 0 (the seed workflow,
+   no accepted change) for seed 43 lfm2.5, and round 1 for seed 43 falcon3.
+
+   Grid complete 2026-12-03 (35 cells, driver exited; total training wall time about 1543 h under
+   5-way sharing). Reruns and the seeds 45/46 pass done 2026-12-05 to 08 (step 1 and the seed 45 pass
+   overlapped by mistake, seed 45 was launched twice and the duplicate killed; seed 46 had already
+   completed in an earlier launch). Final check 2026-12-08: no stale cell; invalid cells: seed 43
+   falcon3 AFlow IFEval (8 errors, known) and new seed 45 falcon3 bilevel IFEval (7 errors, 2.3 %),
+   to be rerun once on the idle box. Rerun done 2026-12-08 10:46 UTC, after the laptop pull of that
+   morning (log `runs/seed45/transfer_bilevel_rerun.log`): 2 errors (0.7 %), score 0.253, valid.
+   Aggregate refreshed on the box 2026-12-24 and the changed files pulled (tar over ssh; the box has
+   no rsync); one invalid cell left, seed 43 falcon3 AFlow IFEval. Falcon3 IFEval bilevel now n=5:
+   0.232 ± 0.022, mean paired difference to the baseline -0.059 (seeds -0.027 to -0.081, one of five
+   significant after Holm). No other number changed. Box time is UTC, laptop time CET: compare
+   timestamps in UTC.
+
+   Final aggregate 2026-12-08, baseline / aflow / mipro / bilevel, n=5 unless noted.
+   GSM8K: falcon3 0.431 / 0.447 / 0.431 / 0.463; falcon_h1 0.867 / 0.885 / 0.855 / 0.875; granite4_1b
+   0.761 / 0.793 / 0.490 / 0.765; granite4_1b_h 0.715 / 0.734 / 0.678 / 0.741; lfm2.5 0.783 / 0.809 /
+   0.754 / 0.807; qwen3 0.860 / 0.865 / 0.877 / 0.872; rwkv7 0.503 / 0.526 / 0.472 / 0.506.
+   IFEval: falcon3 0.292 / 0.257 (n=4) / 0.225 / 0.227 (n=4); falcon_h1 0.653 / 0.471 / 0.557 /
+   0.359 (±0.12); granite4_1b 0.409 / 0.278 / 0.435 / 0.323; granite4_1b_h 0.646 / 0.533 / 0.559 /
+   0.253 (±0.11); lfm2.5 0.737 / 0.715 / 0.648 / 0.633 (±0.10); qwen3 0.611 / 0.520 / 0.509 / 0.461
+   (±0.14); rwkv7 0.242 / 0.229 / 0.191 / 0.231.
+   MMLU-Pro strict: falcon3 0.117 / 0.099 / 0.087 / 0.102; falcon_h1 0.383 / 0.371 / 0.424 / 0.318
+   (±0.13); granite4_1b 0.159 / 0.062 / 0.199 / 0.139; granite4_1b_h 0.241 / 0.159 / 0.212 / 0.086
+   (±0.11); lfm2.5 0.298 / 0.315 / 0.352 / 0.328; qwen3 0.340 / 0.388 / 0.411 / 0.408; rwkv7 0.167 /
+   0.169 / 0.141 / 0.145. Strict MMLU-Pro is format-confounded (section 3); the lenient re-score with
+   a bilevel column is pending (rescore_mmlu_pro.py knows only aflow and mipro).
+   Reading: on GSM8K bilevel ties AFlow on every model (differences within one seed std), is at or
+   above the baseline on all seven, and never collapses. On IFEval it is the worst column for six of
+   seven models with large seed-to-seed spread: the inner prompt search ties the workflow even more
+   tightly to GSM8K's answer format than AFlow alone.
+
+   Figures (2026-12-08, `plot_results.py --base-dir runs`, plain SVG plus PNG/PDF through rsvg-convert):
+   `runs/figures/scores.*` (mean ± std per model and method, one panel per benchmark) and
+   `runs/figures/deltas.*` (paired per-seed differences to the baseline, filled marks significant after
+   Holm); `runs/figures/summary.*` (2026-12-10: the same as one bar per method, mean over seeds, whisker
+   ± 1 std, the simpler figure for the paper). Since 2026-12-10 the rows come grouped by architecture,
+   non-Transformer first, with the architecture under each name (groups of `src/architectures.py`).
+   Rerun after any aggregation. The whole `runs/` folder was pulled to the laptop on 2026-12-08
+   (1.3 GB, tar over ssh; the archive is in ~/backups/).
+   Wall-clock per round is therefore not comparable across cells or methods; only the solo timing
+   cell measures bilevel's own cost (13 min per round on lfm2.5). Afterwards: rerun the aggregate
+   command with all five seeds, run the transfer pass with `--artifacts bilevel` (section 2 command,
+   about half a day), aggregate and re-score again, take a new backup.
 4. Inspect the granite4_1b MIPRO collapse on GSM8K (parse count, one wrong prediction, the optimised
    prompt in `runs/seed42/train/gsm8k/granite4_1b_16k/mipro/best_program.json`).
 5. Paper: report strict MMLU-Pro with parse rates (and lenient if the script is written), one sentence
-   each on bilevel not run and seeds 47 to 51 not completed, fix the abstract's "up to 20 rounds" to
+   on seeds 47 to 51 not completed, a bilevel section once the grid is done, fix the abstract's "up to 20 rounds" to
    what ran, keep "non-Transformer" as the umbrella term.
+6. Backup of `runs/`, run on the laptop (tar over ssh; rsync is not installed on the box). It only
+   reads on the box, so it is safe while the driver runs; take one after each stage:
+   `mkdir -p ~/backups && ssh gpu 'cd self-evolving-lfm2.5/lfm-evolve && tar czf - runs' > ~/backups/lfm-evolve-runs-$(date +%F).tgz`
