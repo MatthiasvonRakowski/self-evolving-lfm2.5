@@ -35,22 +35,27 @@ def test_collect_scores_both_ways_and_pairs_against_baseline(tmp_path):
                 ["The answer is (B).", "#### C", "$\\boxed{D}$", "no idea"], labels)
     _write_cell(tmp_path, 42, "m", "aflow",
                 ["The answer is (B).", "#### C", "#### D", "#### A"], labels)
+    _write_cell(tmp_path, 42, "m", "bilevel",
+                ["The answer is (B).", "#### C", "no idea", "no idea"], labels)
     summary = {"mmlu_pro": {"m": {"baseline": {"status": "success"}, "aflow": {"status": "success"},
-                                  "mipro": {"status": "failed"}}}}
+                                  "mipro": {"status": "failed"}, "bilevel": {"status": "success"}}}}
     (tmp_path / "seed42" / "eval" / "eval_summary.json").write_text(json.dumps(summary))
 
     rows = rescore.collect(str(tmp_path), [42], rescore.load_labels(str(data)))
     by_artifact = {r["artifact"]: r for r in rows}
-    assert set(by_artifact) == {"baseline", "aflow"}  # the failed mipro cell is left out
+    assert set(by_artifact) == {"baseline", "aflow", "bilevel"}  # the failed mipro cell is left out
     base = by_artifact["baseline"]
     assert base["strict_acc"] == 0.25 and base["lenient_acc"] == 0.75
     assert base["strict_parse_rate"] == 0.25 and base["lenient_parse_rate"] == 0.75
     assert base["drift"] == 0 and base["missing_label"] == 0
     assert by_artifact["aflow"]["lenient_acc"] == 1.0
 
-    (comparison,) = rescore.paired(rows, "lenient")
-    assert comparison["method"] == "aflow" and comparison["n_pairs"] == 4
-    assert comparison["diff"] == 0.25 and 0 <= comparison["p_holm"] <= 1
+    lenient = {c["method"]: c for c in rescore.paired(rows, "lenient")}
+    assert set(lenient) == {"aflow", "bilevel"}
+    comparison = lenient["aflow"]
+    assert comparison["n_pairs"] == 4 and comparison["diff"] == 0.25 and 0 <= comparison["p_holm"] <= 1
+    assert lenient["bilevel"]["diff"] == -0.25
 
-    report = rescore.render(rows, rescore.paired(rows, "strict"), [comparison], [42])
+    report = rescore.render(rows, rescore.paired(rows, "strict"), list(lenient.values()), [42])
     assert "## Lenient accuracy" in report and "| m | 0.7500" in report
+    assert "| model | baseline | aflow | bilevel |" in report and "bilevel: 0 up / 0 down" in report

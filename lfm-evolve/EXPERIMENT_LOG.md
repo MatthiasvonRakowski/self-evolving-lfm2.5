@@ -220,8 +220,15 @@ rwkv7 0.242 / 0.229 / 0.191.
    MMLU-Pro strict: falcon3 0.117 / 0.099 / 0.087 / 0.102; falcon_h1 0.383 / 0.371 / 0.424 / 0.318
    (±0.13); granite4_1b 0.159 / 0.062 / 0.199 / 0.139; granite4_1b_h 0.241 / 0.159 / 0.212 / 0.086
    (±0.11); lfm2.5 0.298 / 0.315 / 0.352 / 0.328; qwen3 0.340 / 0.388 / 0.411 / 0.408; rwkv7 0.167 /
-   0.169 / 0.141 / 0.145. Strict MMLU-Pro is format-confounded (section 3); the lenient re-score with
-   a bilevel column is pending (rescore_mmlu_pro.py knows only aflow and mipro).
+   0.169 / 0.141 / 0.145. Strict MMLU-Pro is format-confounded (section 3). Lenient re-score with a
+   bilevel column done 2026-12-24 (`rescore_mmlu_pro.py`, COMPARISONS and the artifact list extended):
+   lenient baseline / aflow / mipro / bilevel: falcon3 0.130 / 0.108 / 0.112 / 0.110; falcon_h1 0.429 /
+   0.415 / 0.437 / 0.348; granite4_1b 0.285 / 0.258 / 0.206 / 0.224; granite_h 0.259 / 0.229 / 0.219 /
+   0.175; lfm2.5 0.403 / 0.404 / 0.413 / 0.416; qwen3 0.411 / 0.451 / 0.430 / 0.442; rwkv7 0.171 /
+   0.187 / 0.151 / 0.159. Significant after Holm on the lenient score: aflow 2 up / 2 down, mipro 1 up
+   / 3 down, bilevel 1 up / 9 down (of 35 cells each). Bilevel also lowers the lenient parse rate on
+   the Mamba-2 hybrids (falcon_h1 0.96 to 0.80, granite_h 0.87 to 0.61): no recognisable answer form,
+   not just the GSM8K form.
    Reading: on GSM8K bilevel ties AFlow on every model (differences within one seed std), is at or
    above the baseline on all seven, and never collapses. On IFEval it is the worst column for six of
    seven models with large seed-to-seed spread: the inner prompt search ties the workflow even more
@@ -239,11 +246,48 @@ rwkv7 0.242 / 0.229 / 0.191.
    cell measures bilevel's own cost (13 min per round on lfm2.5). Afterwards: rerun the aggregate
    command with all five seeds, run the transfer pass with `--artifacts bilevel` (section 2 command,
    about half a day), aggregate and re-score again, take a new backup.
-4. Inspect the granite4_1b MIPRO collapse on GSM8K (parse count, one wrong prediction, the optimised
-   prompt in `runs/seed42/train/gsm8k/granite4_1b_16k/mipro/best_program.json`).
+4. Done 2026-12-24, granite4_1b MIPRO collapse on GSM8K. Per seed: 0.117, 0.263, 0.723, 0.683, 0.663
+   (baseline 0.75 to 0.78); no execution errors, no empty predictions. In seeds 42 and 43 the selected
+   prompt (`train/gsm8k/granite4_1b_16k/mipro/best_program.json`) contains the instruction proposer's
+   own output format, "Respond with the corresponding output fields, starting with the field
+   `[[ ## proposed_instruction ## ]]` ... `[[ ## completed ## ]]`" (DSPy ChatAdapter markers, dspy
+   2.6.27 under EvoAgentX), and Granite4 1B imitates it: median output 300 characters against 900 in
+   the good seeds, many outputs are just the marker. Across the grid 9 of 35 MIPRO prompts carry that
+   leak (falcon3 42/43/46, granite4_1b 42/43, granite_h 42, falcon_h1 43, qwen3 43, lfm2.5 44, rwkv7
+   46); the other executors mostly ignore it. 29 of 35 prompts also carry empty demonstrations
+   ("Example k: Inputs: / Outputs:" with nothing in them): EvoAgentX's `_inject_demos_to_string`
+   renders one line per named input/output field and the harness's single-prompt program exposes none
+   (`module_utils.py` line 296 derives the names from the signature). So MIPRO ran as instruction
+   search with blank demos and occasional prompt corruption; its column is a lower bound on the
+   method. Not fixed: a fix means rerunning the 35 MIPRO cells (decision pending, see item 5).
 5. Paper: report strict MMLU-Pro with parse rates (and lenient if the script is written), one sentence
    on seeds 47 to 51 not completed, a bilevel section once the grid is done, fix the abstract's "up to 20 rounds" to
    what ran, keep "non-Transformer" as the umbrella term.
+   Paper source: `~/Hw/MSc/report/report_v2.tex` is the April 2026 proposal (no results chapter);
+   the results text below (drafted 2026-12-24) goes into the dissertation wherever that is written.
+   Draft, bilevel: "On GSM8K, the training benchmark, bilevel matches AFlow on every executor (mean
+   paired gain over the baseline +0.003 to +0.033 against +0.005 to +0.032 for AFlow) and never
+   collapses, whereas MIPRO loses 0.27 on Granite4 1B. On the transfer benchmarks bilevel shows the
+   strongest negative transfer of the three methods. On IFEval it loses against the baseline on all
+   seven executors, by 0.29 on Falcon-H1 and 0.39 on Granite4 1B-H with all five seeds significant
+   after Holm. On MMLU-Pro with lenient parsing it loses on five of seven executors (significant in 9
+   of 35 seed-model cells, winning in 1); on the two Mamba-2 hybrids the parse rate itself drops
+   (Falcon-H1 0.96 to 0.80, Granite4 1B-H 0.87 to 0.61), so the GSM8K-found workflows make these
+   models answer in no recognisable form. Its cost is measured only by the solo timing cell, 13 min
+   per round on LFM2.5; wall-clock under five-way GPU sharing is not comparable across cells."
+   Draft, excluded cell: "One cell is excluded: the AFlow workflow of seed 43 failed to execute on 8
+   of 300 IFEval prompts with Falcon3 1B (2.7 %, above the 2 % threshold fixed in advance), so that
+   mean is over four seeds. A second cell (seed 45, bilevel, same model and benchmark) exceeded the
+   threshold on a first evaluation run under GPU contention and was re-evaluated once on the idle
+   machine (2 errors, 0.7 %)."
+   Draft, seeds: "Ten seeds were planned; the five-seed grid took about 1,540 hours of training wall
+   time on the shared GPU, and seeds 47 to 51 were not completed. All results are over seeds 42 to 46."
+   Draft, MIPRO caveat: "MIPRO's column carries an implementation caveat. In 29 of the 35 selected
+   prompts the bootstrapped demonstrations were injected empty, and in 9 the instruction proposer's
+   own output format leaked into the task instruction. Granite4 1B follows that leaked format
+   literally and stops after the field marker, which explains its two collapsed seeds (0.12 and 0.26
+   against a 0.77 baseline); the other executors mostly ignore it. MIPRO's numbers therefore measure
+   instruction search alone, with occasional prompt corruption, and are a lower bound on the method."
 6. Backup of `runs/`, run on the laptop (tar over ssh; rsync is not installed on the box). It only
    reads on the box, so it is safe while the driver runs; take one after each stage:
    `mkdir -p ~/backups && ssh gpu 'cd self-evolving-lfm2.5/lfm-evolve && tar czf - runs' > ~/backups/lfm-evolve-runs-$(date +%F).tgz`

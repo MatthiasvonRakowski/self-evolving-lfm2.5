@@ -43,7 +43,7 @@ LENIENT_EXTRA = [
     re.compile(r"\\boxed\{\s*(?:\\text\{)?\s*\**\(?([A-J])\)?\**(?:\s*\})?\s*\}"),
 ]
 
-COMPARISONS = [("aflow", "baseline"), ("mipro", "baseline")]
+COMPARISONS = [("aflow", "baseline"), ("mipro", "baseline"), ("bilevel", "baseline")]
 
 
 def extract(text, patterns):
@@ -165,7 +165,7 @@ def mean_std_text(values):
 
 def render(rows, strict_cmp, lenient_cmp, seeds):
     models = sorted({r["model"] for r in rows})
-    artifacts = [a for a in ("baseline", "aflow", "mipro") if any(r["artifact"] == a for r in rows)]
+    artifacts = [a for a in ("baseline", "aflow", "mipro", "bilevel") if any(r["artifact"] == a for r in rows)]
     group = defaultdict(list)
     for r in rows:
         group[(r["model"], r["artifact"])].append(r)
